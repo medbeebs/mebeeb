@@ -1,0 +1,28 @@
+{
+  "name": "mebeeb-language",
+  "displayName": "mebeeb (MVP)",
+  "description": "Local mebeeb lexer diagnostics for .mbb files",
+  "version": "0.0.0",
+  "publisher": "mebeeb-local",
+  "private": true,
+  "preview": true,
+  "engines": { "vscode": "^1.85.0" },
+  "categories": ["Programming Languages"],
+  "main": "./extension.js",
+  "activationEvents": ["onLanguage:mebeeb"],
+  "capabilities": { "untrustedWorkspaces": { "supported": false } },
+  "contributes": {
+    "languages": [{
+      "id": "mebeeb",
+      "aliases": ["mebeeb"],
+      "extensions": [".mbb"]
+    }],
+    "grammars": [{
+      "language": "mebeeb",
+      "scopeName": "source.mebeeb",
+      "path": "./syntaxes/mebeeb.tmLanguage.json"
+    }]
+  },
+  "scripts": { "check": "node --check extension.js" },
+  "dependencies": { "vscode-languageclient": "^9.0.1" }
+}

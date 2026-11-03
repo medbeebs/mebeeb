@@ -1,0 +1,25 @@
+{
+  "name": "mebeeb",
+  "scopeName": "source.mebeeb",
+  "patterns": [
+    { "include": "#strings" },
+    { "include": "#comments" }
+  ],
+  "repository": {
+    "comments": {
+      "name": "comment.line.number-sign.mebeeb",
+      "begin": "#",
+      "beginCaptures": {
+        "0": { "name": "punctuation.definition.comment.mebeeb" }
+      },
+      "end": "$"
+    },
+    "strings": {
+      "begin": "\"",
+      "end": "\"",
+      "patterns": [
+        { "match": "\\\\." }
+      ]
+    }
+  }
+}

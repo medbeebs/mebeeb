@@ -17,15 +17,19 @@ class ASTNode(ABC):
         return f"<{self._node_name}> at {self.position}"
 
 
-class StatementN(ABC, ASTNode):
+class StatementN(ASTNode):
     """Abstract statement node"""
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
 
 
+class ExpressionStatementN(ASTNode):
+    pass
+
+
 class ModuleN(ASTNode):
-    def __init__(self, name: str, statements: list[ASTNode], *args, **kwargs):
+    def __init__(self, name: str, statements: list[StatementN], *args, **kwargs):
         super().__init__(*args, **kwargs)
 
         self.name = name

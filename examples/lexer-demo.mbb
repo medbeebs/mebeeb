@@ -1,0 +1,4 @@
+# Try adding @, removing a closing quote, or changing 12.5 to 12.
+numbr count=12.5
+strng message="hello \"mebeeb\""
+logic ready=count>=10

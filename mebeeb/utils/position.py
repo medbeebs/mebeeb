@@ -16,7 +16,7 @@ class Position:
         """Increments line number, resetting column"""
 
         self.line += 1
-        self.column = 0
+        self.column = 1
 
         return self
 

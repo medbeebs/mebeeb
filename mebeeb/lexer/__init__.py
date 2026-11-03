@@ -2,22 +2,59 @@ import re
 
 from loguru import logger
 
+from mebeeb.diagnostics import SourceError
 from mebeeb.utils.position import Position
 from mebeeb.utils.timed import Timed
 
 from .lexems import *
 
 
-class LexerException(Exception):
+class LexerException(SourceError):
     pass
+
+
+def is_valid_identifier_start(char: str):
+    return re.fullmatch(r"[A-Za-z_]", char) is not None
 
 
 def is_valid_identifier(identifier: str):
     return re.fullmatch(r"[A-Za-z0-9_]+", identifier) is not None
 
 
+def is_valid_number_start(char: str):
+    return re.fullmatch(r"[0-9]", char) is not None
+
+
 def is_valid_number(number: str):
-    return re.fullmatch(r"\d+\.?\d*|\.\d+", number) is not None
+    return re.fullmatch(r"[0-9]+(\.[0-9]+)?", number) is not None
+
+
+def is_valid_puntuation(char: str):
+    return char in (".", ",", ";", ":", "(", ")", "[", "]", "{", "}")
+
+
+def is_valid_operator_start(char: str):
+    return char in ("=", "-", "+", "*", "/", "!", "|", "&", "^", "<", ">", "~", "%")
+
+
+def is_valid_operator(operator: str):
+    return is_valid_operator_start(operator) or operator in (
+        "**",
+        "//",
+        "==",
+        "!=",
+        "<=",
+        ">=",
+        "+=",
+        "-=",
+        "*=",
+        "/=",
+        "%=",
+        "**=",
+        "//=",
+        "&&",
+        "||",
+    )
 
 
 class Lexer:
@@ -27,156 +64,202 @@ class Lexer:
         self.index = 0
         self.source_code = ""
         self.source_code_length = 0
+        self.filename = "<source>"
 
         self.position = Position()
 
         logger.debug("Lexer initialized")
 
-    def _peek(self, offset: int = 0):
-        """Returns character from source_code by index with offset"""
+    def _error(self, message: str, *, position: Position | None = None, hint: str | None = None):
+        return LexerException(
+            message,
+            position if position is not None else self.position,
+            source=self.source_code,
+            filename=self.filename,
+            hint=hint,
+        )
 
-        if self.source_code_length - 1 > self.index + offset >= 0:
-            char = self.source_code[self.index + offset]
-            return char
+    @property
+    def char(self) -> str | None:
+        return (
+            self.source_code[self.index]
+            if self.index < self.source_code_length
+            else None
+        )
 
-        logger.debug("Reached end of source code while peeking")
+    def _advance(self) -> None:
+        """Advance one character, updating position from the character left behind.
 
-    def _pop(self):
-        """Returns next character in source code by incrementing index"""
+        At EOF, leave the cursor and position unchanged. Returns nothing;
+        read the current character through the char property after advancing.
+        """
 
-        if self.index < self.source_code_length - 1:
-            self.index += 1
-            char = self.source_code[self.index]
-
-            if char == "\n":
+        if self.index < self.source_code_length:
+            if self.char == "\n":
                 self.position.advance_line()
             else:
                 self.position.advance_column()
 
-            return char
+            self.index += 1
 
         logger.debug("Reached end of source code while popping")
 
-    def _lex_number(self, char: str):
+    def _lex_number(self):
         """Tries to lex a number from current position in source code"""
 
         start_position = self.position.copy()
         token = ""
 
-        while char is not None and not char.isspace():
-            if not is_valid_number(token + char):
-                raise LexerException(
-                    f"Unable to lex token '{token}' as number: unexpected character '{char}' at {self.position}"
+        # Read the integer part first. A dot is allowed during construction,
+        # even though a number ending in a dot is not a complete literal.
+        while self.char is not None and is_valid_number_start(self.char):
+            token += self.char
+            self._advance()
+
+        if self.char == ".":
+            token += self.char
+            self._advance()
+
+            if self.char is None or not is_valid_number_start(self.char):
+                raise self._error(
+                    "После десятичной точки ожидается цифра",
                 )
 
-            token += char
-            char = self._pop()
+            while self.char is not None and is_valid_number_start(self.char):
+                token += self.char
+                self._advance()
+
+        if self.char is not None and (
+            self.char == "." or is_valid_identifier_start(self.char)
+        ):
+            raise self._error(
+                f"Недопустимый символ {self.char!r} после числа",
+            )
 
         logger.debug(f"Lexed number '{token}' at {start_position}")
         return NumberL(token, start_position)
 
-    def _lex_string(self, char: str):
+    def _lex_string(self):
         """Tries to lex a string from current position in source code"""
 
         start_position = self.position.copy()
         token = ""
 
-        char = self._pop()
-        last_char = char
+        self._advance()
 
-        while char is not None and (char != '"' or last_char == "\\"):
-            token += char
-            last_char = char
-            char = self._pop()
+        escaping = False
+        while self.char is not None and (self.char != '"' or escaping):
+            token += self.char
+            if escaping:
+                if self.char not in 'ntbra\\"':
+                    raise self._error(
+                        f"Неизвестная escape-последовательность: {chr(92) + self.char!r}",
+                        hint='Допустимы n, t, b, r, a, обратный слеш и двойная кавычка',
+                    )
+                escaping = False
+            elif self.char == "\\":
+                escaping = True
 
-        if char != '"':
-            raise LexerException(
-                f"Unable to lex token '\"{token}' as string: missing closing double quote at {self.position}"
+            self._advance()
+
+        if self.char != '"':
+            raise self._error(
+                "Строка не закрыта",
+                position=start_position,
+                hint="Добавь закрывающую двойную кавычку",
             )
 
         logger.debug(f"Lexed string '\"{token}\"' at {start_position}")
-        char = self._pop()
+        self._advance()
         return StringL(token, start_position)
 
-    def _lex_identifier(self, char: str):
+    def _lex_identifier(self):
         """Tries to lex an identifier from current position in source code"""
 
         start_position = self.position.copy()
         token = ""
 
-        while char is not None and not char.isspace():
-            if not is_valid_identifier(char):
-                raise LexerException(
-                    f"Unable to lex token '{token}' as identifier: unexpected character '{char}' at {self.position}"
-                )
-
-            token += char
-            char = self._pop()
+        while (
+            self.char is not None
+            and not self.char.isspace()
+            and is_valid_identifier(self.char)
+        ):
+            token += self.char
+            self._advance()
 
         logger.debug(f"Lexed identifier '{token}' at {start_position}")
         return IdentifierL(token, start_position)
 
-    def _lex_punctuation(self, char: str):
+    def _lex_punctuation(self):
         """Tries to lex punctuation character from current position in source code"""
 
         start_position = self.position.copy()
 
-        logger.debug(f"Lexed punctuation '{char}' at {start_position}")
-        self._pop()
+        logger.debug(f"Lexed punctuation '{self.char}' at {start_position}")
+        char = self.char
+        self._advance()
         return PunctuationL(char, start_position)
 
-    def _lex_operation(self, char: str):
+    def _lex_operation(self):
         """Tries to lex operation character from current position in source code"""
 
         start_position = self.position.copy()
+        token = ""
 
-        logger.debug(f"Lexed operation '{char}' at {start_position}")
-        self._pop()
-        return OperationL(char, start_position)
+        while (
+            self.char is not None
+            and not self.char.isspace()
+            and is_valid_operator(token + self.char)
+        ):
+            token += self.char
+            self._advance()
+
+        logger.debug(f"Lexed operation '{token}' at {start_position}")
+        return OperationL(token, start_position)
 
     def _get_lexem(self) -> Lexem | None:
         """Returns next lexem in source code"""
 
         while True:
-            char = self._peek()
-            while char is not None and char.isspace():
-                char = self._pop()
+            while self.char is not None and self.char.isspace():
+                self._advance()
 
             # Reached end of source code
-            if char is None:
+            if self.char is None:
                 return
 
-            if char.isdigit():
-                return self._lex_number(char)
+            if is_valid_number_start(self.char):
+                return self._lex_number()
 
-            elif char == '"':
-                return self._lex_string(char)
+            elif self.char == '"':
+                return self._lex_string()
 
-            elif char.isalpha() or char == "_":
-                return self._lex_identifier(char)
+            elif is_valid_identifier_start(self.char):
+                return self._lex_identifier()
 
-            elif char in (".", ",", ";", ":", "(", ")", "[", "]", "{", "}"):
-                return self._lex_punctuation(char)
+            elif is_valid_puntuation(self.char):
+                return self._lex_punctuation()
 
-            elif char in ("=", "-", "+", "*", "/", "!", "&", "^", "<", ">", "~"):
-                return self._lex_operation(char)
+            elif is_valid_operator_start(self.char):
+                return self._lex_operation()
 
-            elif char == "#":
+            elif self.char == "#":
                 logger.debug(f"Lexed comment at line {self.position.line}")
-                while char is not None and char != "\n":
-                    char = self._pop()
+                while self.char is not None and self.char != "\n":
+                    self._advance()
 
                 continue
 
-            raise LexerException(
-                f"Unable to lex token: unexpected character '{char}' at {self.position}"
+            raise self._error(
+                f"Неожиданный символ {self.char!r}",
             )
 
-    def lex(self, source_code: str):
+    def lex(self, source_code: str, *, filename: str = "<source>"):
         """Lexes provided source code"""
 
         self.index = 0
         self.source_code = source_code
+        self.filename = filename
         self.source_code_length = len(source_code)
 
         self.position = Position()
